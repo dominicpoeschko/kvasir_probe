@@ -1,0 +1,5 @@
+{
+  "confirm": {
+    "flash": "it writes the image alone over the partition table of the probe's board: the probe runs and refuses every update from then on. `just flash` here writes the table and the image."
+  }
+}

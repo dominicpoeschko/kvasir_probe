@@ -1,0 +1,4 @@
+build/
+docker_build/
+.kvasir_sdk
+__pycache__/

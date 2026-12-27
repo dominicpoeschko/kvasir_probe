@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'unsafe-inline';script-src 'unsafe-inline';connect-src 'self';img-src data:;form-action 'none'">
+<link rel="icon" href="data:,">
+<title>Kvasir probe</title>
+<style>
+:root{color-scheme:light dark;--plane:#f9f9f9;--card:#fff;--ink:#191919;--ink2:#666;--grid:#e7e7e7;--axis:#c2c2c2;--line:#257de0;--good:#0aac23;--warn:#fbb315;--bad:#dc3c3d}
+@media(prefers-color-scheme:dark){:root{--plane:#0b0b0b;--card:#191919;--ink:#efefef;--ink2:#9c9c9c;--grid:#303030;--axis:#474747;--line:#338ced}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--plane);color:var(--ink);font:15px/1.45 system-ui,sans-serif}
+main{max-width:960px;margin:0 auto;padding:20px 16px 40px;display:grid;gap:16px}
+header{display:flex;flex-wrap:wrap;gap:4px 16px;align-items:baseline}
+h1{font-size:22px;margin:0;overflow-wrap:anywhere}
+h2{font-size:14px;margin:0 0 8px;font-weight:600}
+.dim{color:var(--ink2);font-size:13px}
+.card{background:var(--card);border:1px solid var(--grid);border-radius:8px;padding:14px;min-width:0}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+.tiles b{display:block;font-size:21px;font-weight:600}
+.charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:12px}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--axis);margin-right:6px}
+.good{background:var(--good)}.warn{background:var(--warn)}.bad{background:var(--bad)}
+ul{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+form{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+input,button{font:inherit;color:inherit;background:var(--plane);border:1px solid var(--axis);border-radius:6px;padding:6px 10px}
+input[type=text],input[type=search]{flex:1 1 200px;min-width:0;max-width:340px}
+button{cursor:pointer}button:disabled{opacity:.5;cursor:default}
+svg{display:block;width:100%;height:130px;touch-action:none}
+svg text{fill:var(--ink2);font-size:11px}
+.say{min-height:1.45em;margin:8px 0 0}
+summary{cursor:pointer;font-weight:600;font-size:14px}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;margin-top:10px;width:100%;font-size:13px}
+td{border-top:1px solid var(--grid);padding:3px 12px 3px 0;overflow-wrap:anywhere}
+td+td,.num{font-variant-numeric:tabular-nums}
+</style>
+</head>
+<body>
+<main>
+<header><h1 id="name">Kvasir probe</h1><span id="state" role="status"><i class="dot"></i>connecting</span></header>
+<div class="dim" id="about"></div>
+<section class="tiles" id="tiles"></section>
+<section class="card"><h2>Checks</h2><ul id="checks"></ul></section>
+<section class="charts" id="charts"></section>
+<section class="card">
+<h2><label for="new">Name of this probe</label></h2>
+<form id="rename">
+<input type="text" id="new" maxlength="32" autocomplete="off" autocapitalize="none" spellcheck="false">
+<button id="save" disabled>Rename and restart</button>
+</form>
+<p class="say dim" id="said" role="status"></p>
+</section>
+<details class="card"><summary>All values</summary>
+<p><input type="search" id="find" placeholder="Filter" aria-label="Filter the values"> <label><input type="checkbox" id="zeros"> show zeros</label></p>
+<div class="scroll"><table><tbody id="all"></tbody></table></div>
+</details>
+</main>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const make = (tag, text, cls) => {
+  const e = document.createElement(tag);
+  if (text !== undefined) e.textContent = text;
+  if (cls) e.className = cls;
+  return e;
+};
+const rule = 'A name has 1 to 32 letters, digits and "-", with no "-" at either end. ' +
+  'The probe restarts to take it: open logs pause for a few seconds.';
+const shown = 120000;        // a chart's time: two minutes, in ms
+let last, renaming, typed = false, misses = 0;
+
+const si = (v, unit) => {
+  for (const [f, p] of [[1e6, 'M'], [1e3, 'k']]) if (v >= f) return (v / f).toFixed(v < 10 * f ? 1 : 0) + ' ' + p + unit;
+  return (v < 10 && v % 1 ? v.toFixed(1) : Math.round(v)) + ' ' + unit;
+};
+const span = s => {
+  s = Math.floor(s);
+  const d = Math.floor(s / 86400), h = Math.floor(s / 3600) % 24, m = Math.floor(s / 60) % 60;
+  return d ? d + ' d ' + h + ' h' : h ? h + ' h ' + m + ' min' : m ? m + ' min ' + s % 60 + ' s' : s + ' s';
+};
+const state = (cls, text) => $('state').replaceChildren(make('i', undefined, 'dot ' + cls), text);
+const say = text => { $('said').textContent = text; };
+
+// ---- a chart: one line over the last two minutes, the value under the pointer in its heading
+const W = 440, H = 130, L = 4, R = 4, T = 16, B = 18;
+const svg = (tag, attrs) => {
+  const e = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  return e;
+};
+function chart(title, unit) {
+  const card = make('div', undefined, 'card'), head = make('h2', title), value = make('span', '', 'dim num');
+  const s = svg('svg', {viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: 'none', role: 'img', 'aria-label': title});
+  const points = [];
+  let at = null;
+  head.append(' ', value);
+  card.append(head, s);
+  $('charts').append(card);
+  const nice = v => { const p = 10 ** Math.floor(Math.log10(v)); return [1, 2, 5, 10].find(k => k * p >= v) * p; };
+  const x = t => W - R - (Date.now() - t) * (W - L - R) / shown;
+  function draw() {
+    while (points.length && Date.now() - points[0].t > shown) points.shift();
+    const w = s.clientWidth || W;
+    const top = nice(Math.max(10, ...points.map(p => p.v ?? 0)));
+    const y = v => H - B - v / top * (H - T - B);
+    s.replaceChildren(
+      svg('path', {d: `M${L} ${T}H${W - R}`, stroke: 'var(--grid)', 'vector-effect': 'non-scaling-stroke'}),
+      svg('path', {d: `M${L} ${H - B}H${W - R}`, stroke: 'var(--axis)', 'vector-effect': 'non-scaling-stroke'}));
+    const text = (px, py, t, anchor) => {   // the drawing is stretched to its card, its letters are not
+      const e = svg('text', {transform: `translate(${px} ${py}) scale(${W / w} 1)`, 'text-anchor': anchor});
+      e.textContent = t;
+      s.append(e);
+    };
+    text(L, T - 4, si(top, unit), 'start');
+    text(L, H - 4, '2 min ago', 'start');
+    text(W - R, H - 4, 'now', 'end');
+    let d = '', pen = false;
+    points.forEach((p, i) => {
+      if (p.v === null) { pen = false; return; }
+      if (i && p.t - points[i - 1].t > 5000) pen = false;   // the page was in the background
+      d += (pen ? 'L' : 'M') + x(p.t).toFixed(1) + ' ' + y(p.v).toFixed(1);
+      pen = true;
+    });
+    s.append(svg('path', {d, fill: 'none', stroke: 'var(--line)', 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round', 'vector-effect': 'non-scaling-stroke'}));
+    const p = at === null ? points.at(-1) : points.reduce((a, b) => a && Math.abs(x(a.t) - at) < Math.abs(x(b.t) - at) ? a : b, undefined);
+    if (at !== null && p) s.append(svg('path', {d: `M${x(p.t)} ${T}V${H - B}`, stroke: 'var(--ink2)', 'vector-effect': 'non-scaling-stroke'}));
+    value.textContent = !p || p.v === null ? 'no value' : si(p.v, unit) + (at === null ? '' : ', ' + new Date(p.t).toLocaleTimeString());
+  }
+  s.onpointermove = e => { const r = s.getBoundingClientRect(); at = (e.clientX - r.left) / r.width * W; draw(); };
+  s.onpointerleave = () => { at = null; draw(); };
+  addEventListener('resize', draw);
+  return v => { points.push({v, t: Date.now()}); draw(); };
+}
+const logRate = chart('Log read from the board', 'B/s');
+const askRate = chart('Requests from clients', '/s');
+
+// ---- what is worth a look
+function checks(v) {
+  const n = k => Number(v[k] || 0), out = [];
+  const bad = (cls, text) => out.push([cls, text]);
+  if (v['swd.sample_margin'] === 'narrow') bad('warn', 'The debug wire reads right with little margin: a shorter cable or a lower clock is safer.');
+  if (v['target.attached'] === '1' && v['swd.sample_margin'] === 'none') bad('bad', 'No sample point found for the debug wire at this clock.');
+  if (n('swd.parity_errors')) bad('warn', n('swd.parity_errors') + ' parity errors on the debug wire since the start.');
+  if (n('swd.no_answers')) bad('warn', n('swd.no_answers') + ' times nothing answered on the debug wire since the start.');
+  if (n('stream.blocks_lost') + n('stream.events_lost')) bad('bad', n('stream.blocks_lost') + n('stream.events_lost') + ' messages to clients lost since the start.');
+  if (n('stream.orphaned_bytes')) bad('warn', si(n('stream.orphaned_bytes'), 'B') + ' of log dropped: its reader did not come back in time.');
+  if (n('stream.stalled_clients')) bad('warn', n('stream.stalled_clients') + ' clients stopped reading and were left behind.');
+  if (n('stuck.freeings')) bad('warn', n('stuck.freeings') + ' times the board\'s bus was stuck (last step: ' + v['stuck.last_step'] + ').');
+  if (n('flash.barred')) bad('warn', 'Flashing runs at the slow clock: the fast one failed on this board.');
+  if (n('rtt.held_back')) bad('warn', 'A client read the log too slowly at times: the board may have dropped lines meanwhile.');
+  if (!out.length) out.push(['good', 'Nothing to report since the probe started.']);
+  $('checks').replaceChildren(...out.map(([cls, text]) => {
+    const li = make('li');
+    li.append(make('i', undefined, 'dot ' + cls), (cls === 'good' ? 'OK: ' : cls === 'bad' ? 'Error: ' : 'Note: ') + text);
+    return li;
+  }));
+}
+
+function table() {
+  if (!last) return;
+  const find = $('find').value.toLowerCase(), zeros = $('zeros').checked;
+  $('all').replaceChildren(...Object.entries(last.v)
+    .filter(([k, x]) => k.includes(find) && (zeros || x !== '0'))
+    .map(([k, x]) => { const tr = make('tr'); tr.append(make('td', k), make('td', x)); return tr; }));
+}
+
+function show(v) {
+  const up = Number(v['probe.uptime_us']) / 1e6, before = last;
+  last = {v, up};
+  const name = v['probe.name'];
+  $('name').textContent = document.title = name;
+  if (!typed) $('new').value = name;
+  $('about').textContent = v['probe.serial'] + ', running for ' + span(up) + ', ' + v['probe.build'];
+  const attached = v['target.attached'] === '1';
+  state('good', 'connected');
+  const tile = (what, value) => { const e = make('div', undefined, 'card'); e.append(make('span', what, 'dim'), make('b', value)); return e; };
+  $('tiles').replaceChildren(
+    tile('Board', attached ? 'attached' : 'not in use'),
+    tile('Debug clock', attached ? Number(v['target.swclk_khz']) / 1000 + ' MHz' : '-'),
+    tile('Clients', v['probe.sessions']),
+    tile('Board resets seen', v['target.resets_seen']));
+  // the counters go round at 2^32, but for the log's bytes
+  const dt = before && up > before.up ? up - before.up : 0;
+  const rate = (k, wraps) => {
+    if (!dt) return null;
+    const d = Number(v[k]) - Number(before.v[k]);
+    return (d < 0 && wraps ? d + 2 ** 32 : Math.max(0, d)) / dt;
+  };
+  logRate(rate('rtt.bytes', false));
+  askRate(rate('swd.requests', true));
+  checks(v);
+  table();
+  if (renaming && name === renaming.name) done();
+  button();
+}
+
+// ---- the name
+const good = n => /^[A-Za-z0-9]([A-Za-z0-9-]{0,30}[A-Za-z0-9])?$/.test(n);
+function button() {
+  $('save').disabled = !!renaming || !last || !good($('new').value) || $('new').value === last.v['probe.name'];
+}
+function done() {
+  say('The probe now runs as ' + renaming.name + '.');
+  toItsName();
+  renaming = undefined;
+  typed = false;
+}
+// opened under the probe's old name, which nobody answers to any more: on to the new one
+function toItsName() {
+  if (location.hostname.endsWith('.local')) location.href = 'http://' + renaming.name.toLowerCase() + '.local/';
+}
+$('new').oninput = () => { typed = true; say(rule); button(); };
+$('rename').onsubmit = async e => {
+  e.preventDefault();
+  if ($('save').disabled) return;
+  const name = $('new').value;
+  renaming = {name, until: Date.now() + 60000};
+  button();
+  say('Storing the name...');
+  let code = 0;
+  try { code = (await fetch('/name/' + name, {method: 'PUT', signal: AbortSignal.timeout(15000)})).status; } catch { }
+  if (code === 200) {
+    renaming.stored = true;
+    say('Stored. The probe restarts...');
+  } else if (code === 0) {
+    say('No answer. Looking whether the probe took the name...');
+  } else {
+    renaming = undefined;
+    say({400: 'The probe does not take this name.',
+      403: 'The probe takes a name only on a page opened by its address or its own name.',
+      409: 'Not now: a board or the probe itself is being flashed, or it restarts already. Try again in a moment.',
+      500: 'The probe could not store the name.'}[code] || 'The probe refused (' + code + ').');
+    button();
+  }
+};
+$('find').oninput = $('zeros').onchange = table;
+
+async function look() {
+  if (!document.hidden) {
+    try {
+      const r = await fetch('/status', {cache: 'no-store', signal: AbortSignal.timeout(4000)});
+      if (!r.ok) throw r.status;
+      const v = {};
+      for (const line of (await r.text()).split('\n')) { const i = line.indexOf(' '); if (i > 0) v[line.slice(0, i)] = line.slice(i + 1); }
+      misses = 0;
+      show(v);
+    } catch {
+      logRate(null); askRate(null);
+      if (++misses > 1) state('bad', renaming && renaming.stored ? 'restarting' : 'no answer');
+      if (renaming && renaming.stored && misses === 12) toItsName();
+    }
+    if (renaming && Date.now() > renaming.until) {
+      say(misses ? 'The probe has not come back within a minute.' : renaming.stored
+        ? 'Stored, but the probe has not restarted yet: it does as soon as nothing is being flashed.'
+        : 'The probe did not take the name.');
+      renaming = undefined;
+      button();
+    }
+  }
+  setTimeout(look, 1000);
+}
+say(rule);
+look();
+</script>
+</body>
+</html>

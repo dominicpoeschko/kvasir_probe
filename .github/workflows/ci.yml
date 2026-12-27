@@ -1,0 +1,144 @@
+name: CI
+
+# build-and-test: the host tests on the simulated probe (tests/), gcc and clang, the printer's side of the wire with its
+# USB transport among them; clang-tidy over the clang tree. firmware: the four images in the kvasirio/rp2350 container,
+# clang-tidy over them, and the raw-access and include-cycle rules of Kvasir_SDK's layer check.
+
+on:
+    workflow_dispatch:
+    push:
+        branches:
+            - master
+    pull_request:
+        branches:
+            - master
+
+jobs:
+    build-and-test:
+        runs-on: ubuntu-latest
+        container:
+            image: archlinux:latest
+            # bridge_test_tsan and cores_test_tsan: on a runner with vm.mmap_rnd_bits=32 some layouts are incompatible and
+            # TSan re-executes itself with ASLR off; Docker's default seccomp profile refuses that
+            # personality(ADDR_NO_RANDOMIZE) ("unable to disable ASLR (perhaps sandboxing is enabled?)", in one run and
+            # not in the next)
+            options: --security-opt seccomp=unconfined
+        strategy:
+            fail-fast: false
+            matrix:
+                compiler:
+                    - {cc: gcc, cxx: g++}
+                    - {cc: clang, cxx: clang++}
+
+        steps:
+            # libusb: with it uc_log compiles its USB transport to a probe, without it a stand-in that says there is none
+            - name: Set up C++ environment
+              run: |
+                pacman -Syu --noconfirm --disable-download-timeout
+                pacman -S --noconfirm --disable-download-timeout git cmake ninja base-devel python pkgconf libusb ${{ matrix.compiler.cc == 'clang' && 'clang' || '' }}
+
+            - name: Checkout repository
+              uses: actions/checkout@v7
+
+            # openocd_e2e needs OpenOCD master's cmsis-dap TCP backend, which no release and no Arch package has: built
+            # from the commit tests/openocd_build.sh names, once, and kept between runs. It is built again too where the
+            # kept one does not start (the image's jimtcl moved on). ($PWD: github.workspace is the host's path here.)
+            - name: OpenOCD of an earlier run
+              uses: actions/cache@v6
+              with:
+                path: openocd
+                key: openocd-${{ hashFiles('tests/openocd_build.sh') }}
+
+            - name: OpenOCD with the cmsis-dap TCP backend
+              run: |
+                pacman -S --noconfirm --needed --disable-download-timeout jimtcl
+                openocd/bin/openocd --version || bash tests/openocd_build.sh "$PWD/openocd"
+
+            # The test tree fetches what else it needs itself (tests/CMakeLists.txt): Kvasir_SDK with uc_log,
+            # kvasir_devices, aglio, and through uc_log's own CMakeLists what its host side needs.
+            - name: Configure CMake
+              run: cmake -S tests -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_COMPILE_WARNING_AS_ERROR=ON -DUSE_WARNINGS_AS_ERRORS=ON -DKVASIR_PROBE_OPENOCD="$PWD/openocd/bin/openocd"
+              env:
+                CC: ${{ matrix.compiler.cc }}
+                CXX: ${{ matrix.compiler.cxx }}
+
+            - name: The USB transport is in the build
+              run: |
+                grep -q '^LIBUSB_FOUND:INTERNAL=1$' build/CMakeCache.txt || {
+                    echo "::error::uc_log found no libusb-1.0 (1.0.27 or later): its USB transport is not compiled"
+                    exit 1
+                }
+
+            - name: Build
+              run: cmake --build build -j"$(nproc)"
+
+            - name: Run tests
+              run: cd build && ctest --output-on-failure -j"$(nproc)"
+
+            # clang-tidy (Kvasir_SDK master's tools/tidy.py and .clang-tidy, .github/actions/tidy) over this tree:
+            # this repository's findings fail, the libraries' are counted as foreign
+            - name: clang-tidy
+              if: matrix.compiler.cc == 'clang'
+              uses: kvasir-io/Kvasir_SDK/.github/actions/tidy@master
+              timeout-minutes: 30
+              with:
+                trees: build
+
+    # The board's side (src/kvasir_probe/rp2350), which no host test compiles, in the image the other RP2350 firmwares
+    # build in (its Kvasir_SDK, chip_rp2350 and kvasir_devices). An image over its RAM, its flash or a static stack bound
+    # (CMakeLists.txt) fails the link; a warning fails the step.
+    firmware:
+        runs-on: ubuntu-latest
+        container:
+            image: docker.io/kvasirio/rp2350:latest
+
+        steps:
+            - name: Checkout repository
+              uses: actions/checkout@v7
+              with:
+                fetch-depth: 2
+
+            - name: Configure git safe directory
+              run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+            - name: Configure CMake
+              run: cmake -S . -B docker_build -G Ninja -DUSE_FORCE_FETCH=ON
+              env:
+                CC: clang
+                CXX: clang++
+
+            - name: Build all four variants
+              run: >
+                python3 -B /opt/kvasir/tools/fw.py build-all --tree docker_build --ok "all four variants built warning-free"
+                -- debug release release_log sanitize
+
+            # over the tree just built (the image's Kvasir_SDK: its tools/tidy.py and .clang-tidy, the same SDK the
+            # firmware was built with)
+            - name: clang-tidy
+              uses: kvasir-io/Kvasir_SDK/.github/actions/tidy@master
+              timeout-minutes: 30
+              with:
+                trees: docker_build
+                sdk: /opt/kvasir
+
+            # A firmware may include anything, so the whole repository is one layer, app: what is left are the register
+            # layer's raw accesses and files that include each other.
+            - name: Layer check
+              if: ${{ !cancelled() }}
+              run: |
+                mkdir -p docker_build
+                printf '[repo.kvasir_probe.paths]\n"**" = "app"\n' > docker_build/layers_app.toml
+                python3 -B /opt/kvasir/tools/layer_check.py --overlay docker_build/layers_app.toml --repo kvasir_probe=. --quiet
+
+            - name: Upload firmware artifacts
+              uses: actions/upload-artifact@v7
+              with:
+                name: firmware
+                path: |
+                    docker_build/*.bin
+                    docker_build/*.hex
+                    docker_build/*.elf
+                    docker_build/*.uf2
+                    docker_build/*.lst
+                    docker_build/*.map
+                    docker_build/*_string_constants.json

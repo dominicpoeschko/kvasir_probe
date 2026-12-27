@@ -1,0 +1,9 @@
+# The stack bound's notes for the probe's firmware (STACK_BOUND_NOTES, CMakeLists.txt; directives: Kvasir_SDK
+# cmake/tools/stack_bound.py), after the SDK's and the chip's.
+
+# Kvasir::SPI::Detail::callLine (kvasir_devices SPI/QueueCore.hpp) calls a request's chip-select lines. The probe's
+# one queued SPI device is the W5500 (W5500Raw), which drives CS itself and sends every request with Lines{}: no line
+# is ever called. In a sanitize image the call's -fsanitize=function type hash matched every `void()` function, core
+# 1's Startup entry among them - a recursion core1Main -> QueueCore -> callLine -> SecondaryCore -> core1Main that
+# does not exist, and 5792 B of false path on core 1.
+cut Kvasir::SPI::Detail::callLine *
