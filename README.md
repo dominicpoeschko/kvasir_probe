@@ -567,3 +567,7 @@ answer on the standard output says how many lines the firmware has logged, how m
 whether it waits for a reader. Its simulated cores hand out a program counter that moves by an instruction with every sample,
 so a profile of it counts every address once. (In the host tests time is a counter instead - the same run every
 time.)
+
+## License
+
+[MIT](LICENSE) © Dominic Poeschko
