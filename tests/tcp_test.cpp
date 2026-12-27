@@ -905,7 +905,8 @@ void idlePages() {
     LoopbackSearch::port = side.discoveryPort();
     auto const found     = SearchingTransport::search();
     LoopbackSearch::port = 0;
-    CHECK(found.size() == 1 && found[0].info && found[0].info->pagePort == side.pagePort(),
+    auto const info      = found.size() == 1 ? found[0].info : std::nullopt;
+    CHECK(info && info->pagePort == side.pagePort(),
           "the search beside it, which names the page's port");
     boost::asio::write(idle, boost::asio::buffer(request));
     std::string               late;
