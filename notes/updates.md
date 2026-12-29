@@ -237,3 +237,14 @@ EDU's printer (its PID not ours: nothing stopped or restarted):
   192.168.1.229 build/firmware/<variant>_flash.bin`, exit 0. `uc_log_probe_tool list`: not found with the image of 12-26, 25 of 25 after
   (a printer's session open meanwhile); rename and back; printer, flash and log through `net:<name>`; core 1's stack 9.4 of 24.5 KiB.
 - DB80AB55, 7995C835 and 0639F51D still run the image of 12-26: the network search does not find them until they are updated.
+
+## 2026-12-29, DB80AB55 through the EDU: "OK: written", and nothing was
+
+- **`just flash` / `just install` through a J-Link say OK without writing** (JLinkExe V10.14): kvasir-bench/probes.md,
+  "J-Link Commander". install_probe.py believes the exit code 0. Seen by the old image's words at 0x1C002000 and slot B
+  (0x1C100000) not blank. Until it is fixed: the generated `build/firmware/<variant>_ab.jlink` with the three lines from
+  there behind its `USB` line, run by hand; it must print "Flash download ... O.K.".
+- Written that way: release `13:26:54` (a83b7f3); then on the home LAN at 192.168.1.231, renamed to `kvasir-probe-niklas`
+  (`probe_config --host ... --name`), `probe_update --look`: takes updates.
+- 7995C835 the same day, 14:01, the same release image through J-Link `receiver` (it had held a test image): up,
+  `probe_config --usb 7995C835 --attach` reads its target. Its settings (name) were still there.

@@ -11,7 +11,8 @@ the printer side (wire, client, ProbeTransport): kvasir-printer probe-*.md (inde
 - **One image for all four**; which probe has which target and J-Link: the root CLAUDE.md, "Boards and probes". Pins on every
   one: GP0 -> target SWCLK, GP1 -> target SWDIO, GP2 -> target RUN.
 - **`DB80AB55` = the WIZnet board** (Pico 2 + W5500), on the host's `enp6s0f1` (host 10.42.0.1, DHCP gives it
-  10.42.0.137 since 2026-12-26, .15 before). Not on the host's USB on 2026-12-24: use its address.
+  10.42.0.137 since 2026-12-26, .15 before). Not on the host's USB on 2026-12-24: use its address. **Since 2026-12-29
+  `kvasir-probe-niklas` on the home LAN, 192.168.1.231 (DHCP), network only, its own SWD on the EDU.**
   `EA152DAC` has a W5500 (home LAN, 192.168.1.229 since 2026-12-26; `uc_log_probe_tool list` finds it) and USB; `7995C835` and `0639F51D`: USB only.
 - "The probe" and 10.42.0.15 (its address until 2026-12-26) in the entries below are DB80AB55 with a Pico 2 W behind it.
 - Ports: control 15373, stream 15374, CMSIS-DAP 4441, page 80, the search = slook, UDP 7331 (group 239.255.13.37; until 2026-12-27 a protocol of its own on 15375).
