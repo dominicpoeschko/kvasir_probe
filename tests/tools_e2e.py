@@ -260,7 +260,7 @@ def through_a_probe(tools, directory):
 def through_a_jlink(tools, directory):
     build = directory / "jlink"
     tree(build, tools, ("--probe", "some J-Link"))
-    script = 'USB "some J-Link"\nconnect\nr\nh\nloadfile release_flash.hex\nr\nh\nr\ng\nq'
+    script = 'connect\nr\nh\nloadfile release_flash.hex\nr\nh\nr\ng\nq'
     (build / "release_flash.jlink").write_text(script)
     # it says what JLinkExe says, much, and the chip's id where the script reads it
     fake = stand_in(build / "JLinkExe", "script = pathlib.Path(arguments[-1]).read_text()",
@@ -268,6 +268,8 @@ def through_a_jlink(tools, directory):
                     "print('\\n'.join(f'line {n}' for n in range(100)))",
                     "if 'mem32 0x40130000 2' in script and not pathlib.Path('hidden').exists():",
                     "    print('J-Link>mem32 0x40130000 2\\n40130000 = 12345678 13345629 ')",
+                    "if pathlib.Path('stops').exists(): sys.exit(0)",
+                    "print('J-Link>q')",
                     "sys.exit(1 if pathlib.Path('fails').exists() else 0)")
 
     def scripts():
@@ -282,8 +284,14 @@ def through_a_jlink(tools, directory):
           "through the tree's J-Link: done, JLinkExe's own words left out")
     check(scripts() == [writes],
           "the tree's own J-Link script with the A/B file in it")
-    check(given(fake)[0][:8] == ["-If", "SWD", "-Device", "RP2350_M33_0", "-Speed", "25000", "-ExitOnError", "1"],
-          "the target as the tree names it")
+    check(given(fake)[0][:10] == ["-USB", "some J-Link", "-If", "SWD", "-Device", "RP2350_M33_0", "-Speed", "25000", "-ExitOnError", "1"],
+          "the J-Link and the target as the tree names them")
+    at_an_address = directory / "network J-Link"
+    tree(at_an_address, tools, ("--host", "192.0.2.10"))
+    (at_an_address / "release_flash.jlink").write_text(script)
+    code, out, _ = install(tools, at_an_address, "--jlink-exe", fake)
+    check(code == 0 and given(fake)[-1][:3] == ["-IP", "192.0.2.10", "-If"],
+          "a network J-Link by its address")
 
     # then the new probe asked: which one that is, the chip's id says - read before anything is written
     reads = script.replace("loadfile release_flash.hex", "mem32 0x40130000 2")
@@ -299,6 +307,12 @@ def through_a_jlink(tools, directory):
                                fake, "--check", f"host:{new.at}")
         check(code == 1 and last(out).startswith("NOT WRITTEN: the chip's id cannot be read") and scripts() == [reads],
               "the chip's id not shown: nothing written")
+    (build / "stops").touch()
+    code, out, _ = install(tools, build, "--jlink-exe", fake)
+    check(code == 1 and "line 99" in out
+          and last(out).startswith("NOT WRITTEN: JLinkExe stopped before the end of its script"),
+          "JLinkExe stops half way and ends with 0: not taken for done")
+    (build / "stops").unlink()
     (build / "fails").touch()
     code, out, _ = install(tools, build, "--jlink-exe", fake)
     check(code == 1 and "line 99" in out and "line 1\n" not in out and last(out).startswith("NOT WRITTEN: JLinkExe"),

@@ -166,7 +166,11 @@ class ThroughJLink:
             raise NotDone(f"{script} does not load {args.variant}_flash.hex")
         self.script = args.build / f"{args.variant}_ab.jlink"
         words = arguments.read_text().splitlines()
-        self.command = [args.jlink_exe, "-If", "SWD", "-Device", option(words, "--device"), "-Speed",
+        # which J-Link: the tree's, on the command line (its script does not name it: Kvasir_SDK cmake/jlink.cmake)
+        address, name = option(words, "--host"), option(words, "--probe")
+        probe = ["-IP", address] if address else [
+            "-USB", name] if name else []
+        self.command = [args.jlink_exe, *probe, "-If", "SWD", "-Device", option(words, "--device"), "-Speed",
                         option(words, "--speed"), "-ExitOnError", "1", "-NoGui", "1", "-CommandFile", self.script.name]
 
     def run(self, middle: str) -> str:
@@ -182,6 +186,11 @@ class ThroughJLink:
                 "\n".join((done.stdout + done.stderr).splitlines()[-25:]), flush=True)
             raise NotDone(
                 f"JLinkExe ended with {done.returncode}, above is the end of what it said")
+        # a script that stopped at a question ends with 0 as well; every one ends in `q`, and JLinkExe echoes it
+        if not re.search(r"^J-Link>q\s*$", done.stdout, re.MULTILINE):
+            print("\n".join(done.stdout.splitlines()[-25:]), flush=True)
+            raise NotDone(
+                "JLinkExe stopped before the end of its script, above is the end of what it said")
         return done.stdout
 
     def chip_id(self) -> bytes:

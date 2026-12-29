@@ -241,10 +241,10 @@ EDU's printer (its PID not ours: nothing stopped or restarted):
 ## 2026-12-29, DB80AB55 through the EDU: "OK: written", and nothing was
 
 - **`just flash` / `just install` through a J-Link say OK without writing** (JLinkExe V10.14): kvasir-bench/probes.md,
-  "J-Link Commander". install_probe.py believes the exit code 0. Seen by the old image's words at 0x1C002000 and slot B
-  (0x1C100000) not blank. Until it is fixed: the generated `build/firmware/<variant>_ab.jlink` with the three lines from
-  there behind its `USB` line, run by hand; it must print "Flash download ... O.K.".
-- Written that way: release `13:26:54` (a83b7f3); then on the home LAN at 192.168.1.231, renamed to `kvasir-probe-niklas`
+  "J-Link Commander". install_probe.py believed the exit code 0. Seen by the old image's words at 0x1C002000 and slot B
+  (0x1C100000) not blank. **Fixed the same day** (the J-Link on the command line, a script that stopped is an error); `just
+  probe=receiver install usb:7995C835` then wrote release `15:12:25` and the probe itself said so.
+- Before that by hand, with `device`, `si`, `speed` behind the script's `USB` line: release `13:26:54` (a83b7f3); then on the home LAN at 192.168.1.231, renamed to `kvasir-probe-niklas`
   (`probe_config --host ... --name`), `probe_update --look`: takes updates.
 - 7995C835 the same day, 14:01, the same release image through J-Link `receiver` (it had held a test image): up,
   `probe_config --usb 7995C835 --attach` reads its target. Its settings (name) were still there.
